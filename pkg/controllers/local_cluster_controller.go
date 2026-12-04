@@ -61,6 +61,7 @@ func (r *LocalClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	reconcileList := []localClusterReconciler{
 		r.addToLocalCluster,
 		r.ensureMachineExists,
+		r.ensureNodeOwner,
 		r.manageStatus,
 	}
 
@@ -186,6 +187,32 @@ func (r *LocalClusterReconciler) ensureMachineExists(ctx context.Context, i *see
 		}
 	}
 	return err
+}
+
+// ensureNodeOwner makes the Node the owner of the local inventory, so the garbage collector
+// deletes the inventory together with the node.
+func (r *LocalClusterReconciler) ensureNodeOwner(ctx context.Context, i *seederv1alpha1.Inventory) error {
+	nodeName, ok := i.Annotations[seederv1alpha1.LocalInventoryNodeName]
+	if !ok {
+		return fmt.Errorf("missing annotation %s on inventory %s", seederv1alpha1.LocalInventoryNodeName, i.Name)
+	}
+
+	nodeObj := &corev1.Node{}
+	err := r.Get(ctx, types.NamespacedName{Name: nodeName}, nodeObj)
+	if err != nil {
+		return fmt.Errorf("error querying node %s: %v", nodeName, err)
+	}
+
+	before := i.DeepCopy()
+	err = controllerutil.SetOwnerReference(nodeObj, i, r.Scheme)
+	if err != nil {
+		return fmt.Errorf("error setting owner reference for inventory %s: %v", i.Name, err)
+	}
+
+	if reflect.DeepEqual(before.OwnerReferences, i.OwnerReferences) {
+		return nil
+	}
+	return r.Update(ctx, i)
 }
 
 // manageStatus simply reads the LocalInventoryStatusAnnotation value and tries to apply it status for inventory status
