@@ -203,6 +203,12 @@ func (r *LocalClusterReconciler) ensureNodeOwner(ctx context.Context, i *seederv
 		return fmt.Errorf("error querying node %s: %v", nodeName, err)
 	}
 
+	for _, owner := range i.OwnerReferences {
+		if owner.Kind == "Node" && owner.Name == nodeObj.Name && owner.UID != nodeObj.UID {
+			return nil
+		}
+	}
+
 	before := i.DeepCopy()
 	err = controllerutil.SetOwnerReference(nodeObj, i, r.Scheme)
 	if err != nil {
