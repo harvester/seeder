@@ -171,6 +171,29 @@ var _ = Describe("Create and run local cluster tests", func() {
 	})
 
 	It("run local cluster tests", func() {
+		By("checking local inventories are owned by their node", func() {
+			for _, i := range expectedArray {
+				Eventually(func() error {
+					iObj := &seederv1alpha1.Inventory{}
+					if err := k8sClient.Get(ctx, types.NamespacedName{Name: i.Name, Namespace: i.Namespace}, iObj); err != nil {
+						return err
+					}
+
+					nodeObj := &corev1.Node{}
+					if err := k8sClient.Get(ctx, types.NamespacedName{Name: i.Annotations[seederv1alpha1.LocalInventoryNodeName]}, nodeObj); err != nil {
+						return err
+					}
+
+					for _, owner := range iObj.OwnerReferences {
+						if owner.Kind == "Node" && owner.Name == nodeObj.Name && owner.UID == nodeObj.UID {
+							return nil
+						}
+					}
+					return fmt.Errorf("inventory %s has no owner reference to node %s", i.Name, nodeObj.Name)
+				}, "30s", "5s").ShouldNot(HaveOccurred())
+			}
+		})
+
 		By("checking local cluster status", func() {
 			Eventually(func() error {
 				localObj := &seederv1alpha1.Cluster{}
