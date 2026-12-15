@@ -22,6 +22,7 @@ type remoteRecorderCache struct {
 type remoteRecorder struct {
 	uid         types.UID
 	endpoint    string
+	port        string
 	broadcaster record.EventBroadcaster
 	recorder    record.EventRecorder
 }
@@ -34,8 +35,9 @@ func (rc *remoteRecorderCache) get(c *seederv1alpha1.Cluster, typedClient *typed
 		rc.entries = make(map[types.NamespacedName]*remoteRecorder)
 	}
 	key := types.NamespacedName{Namespace: c.Namespace, Name: c.Name}
+	port := effectiveAPIPort(c)
 	if e, ok := rc.entries[key]; ok {
-		if e.uid == c.UID && e.endpoint == c.Status.ClusterAddress {
+		if e.uid == c.UID && e.endpoint == c.Status.ClusterAddress && e.port == port {
 			return e.recorder
 		}
 		e.broadcaster.Shutdown()
@@ -48,6 +50,7 @@ func (rc *remoteRecorderCache) get(c *seederv1alpha1.Cluster, typedClient *typed
 	e := &remoteRecorder{
 		uid:         c.UID,
 		endpoint:    c.Status.ClusterAddress,
+		port:        port,
 		broadcaster: b,
 		recorder:    b.NewRecorder(scheme, corev1.EventSource{Component: "boots"}),
 	}

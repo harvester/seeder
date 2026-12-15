@@ -658,11 +658,16 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-func genCoreTypedClient(ctx context.Context, c *seederv1alpha1.Cluster) (*typedCore.CoreV1Client, error) {
-	port, ok := c.Labels[seederv1alpha1.OverrideAPIPortLabel]
-	if !ok {
-		port = seederv1alpha1.DefaultAPIPort
+// effectiveAPIPort returns the API port used to reach the cluster, including the default.
+func effectiveAPIPort(c *seederv1alpha1.Cluster) string {
+	if port, ok := c.Labels[seederv1alpha1.OverrideAPIPortLabel]; ok {
+		return port
 	}
+	return seederv1alpha1.DefaultAPIPort
+}
+
+func genCoreTypedClient(ctx context.Context, c *seederv1alpha1.Cluster) (*typedCore.CoreV1Client, error) {
+	port := effectiveAPIPort(c)
 
 	var isLocalCluster bool
 	var restConfig *rest.Config

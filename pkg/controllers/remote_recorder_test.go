@@ -27,8 +27,15 @@ func TestRemoteRecorderCacheReusesBroadcaster(t *testing.T) {
 
 	recreated := cluster.DeepCopy()
 	recreated.UID = "uid-2"
-	if third := rc.get(recreated, c, runtime.NewScheme()); third == first {
+	third := rc.get(recreated, c, runtime.NewScheme())
+	if third == first {
 		t.Fatal("expected a new recorder when the cluster was recreated under the same name")
+	}
+
+	reported := recreated.DeepCopy()
+	reported.Labels = map[string]string{seederv1alpha1.OverrideAPIPortLabel: "6443"}
+	if fourth := rc.get(reported, c, runtime.NewScheme()); fourth == third {
+		t.Fatal("expected a new recorder when the effective API port changed")
 	}
 
 	rc.forget(types.NamespacedName{Namespace: "fleet", Name: "c1"})
