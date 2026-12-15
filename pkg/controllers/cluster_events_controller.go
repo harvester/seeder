@@ -28,6 +28,8 @@ type ClusterEventReconciler struct {
 	Scheme *runtime.Scheme
 	logr.Logger
 	record.EventRecorder
+
+	remoteRecorders remoteRecorderCache
 }
 
 type nodeLabelsPatch struct {
@@ -47,6 +49,7 @@ func (r *ClusterEventReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	err := r.Get(ctx, req.NamespacedName, c)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			r.remoteRecorders.forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		r.Error(err, "unable to fetch cluster object")
@@ -55,11 +58,13 @@ func (r *ClusterEventReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	// ignore cluster deletion
 	if !c.DeletionTimestamp.IsZero() {
+		r.remoteRecorders.forget(req.NamespacedName)
 		return ctrl.Result{}, nil
 	}
 
 	// if cluster is not yet running then ignore the cluster
 	if c.Status.Status != seederv1alpha1.ClusterRunning {
+		r.remoteRecorders.forget(req.NamespacedName)
 		return ctrl.Result{}, nil
 	}
 
@@ -92,6 +97,8 @@ func (r *ClusterEventReconciler) updateNodes(ctx context.Context, c *seederv1alp
 		return nil
 	}
 
+	recorder := r.remoteRecorders.get(c, typedClient, r.Scheme)
+
 	nodeList, err := typedClient.Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
@@ -111,7 +118,7 @@ func (r *ClusterEventReconciler) updateNodes(ctx context.Context, c *seederv1alp
 			continue
 		}
 
-		if err := r.updateNode(ctx, typedClient, i, node); err != nil {
+		if err := r.updateNode(ctx, typedClient, recorder, i, node); err != nil {
 			errs = append(errs, fmt.Errorf("inventory %s/%s: %w", i.Namespace, i.Name, err))
 		}
 	}
@@ -132,7 +139,7 @@ func patchNodeLabels(ctx context.Context, typedClient *typedCore.CoreV1Client, n
 	return typedClient.Nodes().Patch(ctx, name, types.MergePatchType, nodeLabelsJSON, metav1.PatchOptions{})
 }
 
-func (r *ClusterEventReconciler) updateNode(ctx context.Context, typedClient *typedCore.CoreV1Client, inventory *seederv1alpha1.Inventory, node *corev1.Node) error {
+func (r *ClusterEventReconciler) updateNode(ctx context.Context, typedClient *typedCore.CoreV1Client, recorder record.EventRecorder, inventory *seederv1alpha1.Inventory, node *corev1.Node) error {
 	s := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{
 		Namespace: inventory.Spec.BaseboardManagementSpec.Connection.AuthSecretRef.Namespace,
@@ -172,7 +179,6 @@ func (r *ClusterEventReconciler) updateNode(ctx context.Context, typedClient *ty
 		return err
 	}
 
-	recorder := remoteEventRecorder(typedClient, r.Scheme)
 	for _, v := range status {
 		update := "Warning"
 		recorder.Event(updatedNode, update, seederv1alpha1.EventLoggerName, v)
@@ -208,14 +214,6 @@ func findNodeByIP(nodeList []corev1.Node, address string) *corev1.Node {
 	}
 
 	return nil
-}
-
-func remoteEventRecorder(c *typedCore.CoreV1Client, scheme *runtime.Scheme) record.EventRecorder {
-	eventBroadcaster := record.NewBroadcaster()
-	eventBroadcaster.StartStructuredLogging(0)
-	eventBroadcaster.StartRecordingToSink(&typedCore.EventSinkImpl{Interface: c.Events("")})
-	recorder := eventBroadcaster.NewRecorder(scheme, corev1.EventSource{Component: "boots"})
-	return recorder
 }
 
 // SetupWithManager sets up the controller with the Manager.
