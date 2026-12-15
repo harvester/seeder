@@ -31,7 +31,11 @@ func newNodeAPIServer(t *testing.T, patchStatus int) (*typedCore.CoreV1Client, f
 	var reqs []recordedRequest
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading request body: %v", err)
+			return
+		}
 		mu.Lock()
 		reqs = append(reqs, recordedRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), body})
 		mu.Unlock()
@@ -39,26 +43,32 @@ func newNodeAPIServer(t *testing.T, patchStatus int) (*typedCore.CoreV1Client, f
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPatch && patchStatus == http.StatusOK:
-			_ = json.NewEncoder(w).Encode(&corev1.Node{
+			if err := json.NewEncoder(w).Encode(&corev1.Node{
 				TypeMeta:   metav1.TypeMeta{Kind: "Node", APIVersion: "v1"},
 				ObjectMeta: metav1.ObjectMeta{Name: "node1", Labels: map[string]string{"manufacturer": "dell"}},
-			})
+			}); err != nil {
+				t.Errorf("encoding patch response: %v", err)
+			}
 		case r.Method == http.MethodPatch:
 			w.WriteHeader(patchStatus)
-			_ = json.NewEncoder(w).Encode(&metav1.Status{
+			if err := json.NewEncoder(w).Encode(&metav1.Status{
 				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
 				Status:   metav1.StatusFailure,
 				Code:     int32(patchStatus),
 				Reason:   metav1.StatusReasonNotFound,
-			})
+			}); err != nil {
+				t.Errorf("encoding status response: %v", err)
+			}
 		default:
 			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(&metav1.Status{
+			if err := json.NewEncoder(w).Encode(&metav1.Status{
 				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
 				Status:   metav1.StatusFailure,
 				Code:     http.StatusConflict,
 				Reason:   metav1.StatusReasonConflict,
-			})
+			}); err != nil {
+				t.Errorf("encoding conflict response: %v", err)
+			}
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -79,7 +89,7 @@ func TestPatchNodeLabelsUsesMergePatch(t *testing.T) {
 	c, got := newNodeAPIServer(t, http.StatusOK)
 
 	labels := map[string]string{"manufacturer": "dell", "model": "r640"}
-	node, err := patchNodeLabels(context.Background(), c, "node1", labels)
+	node, err := patchNodeLabels(context.Background(), c, "node1", "uid-1", labels)
 	if err != nil {
 		t.Fatalf("expected patch to succeed against a node being written by others, got: %v", err)
 	}
@@ -99,13 +109,16 @@ func TestPatchNodeLabelsUsesMergePatch(t *testing.T) {
 		t.Fatalf("expected content type %s, got %s", types.MergePatchType, r.contentType)
 	}
 
-	// the body must hold only metadata.labels: no resourceVersion, no spec/status
+	// the body must hold only metadata.uid and metadata.labels: no resourceVersion, no spec/status
 	var body map[string]map[string]any
 	if err := json.Unmarshal(r.body, &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body) != 1 || len(body["metadata"]) != 1 {
-		t.Fatalf("expected body with only metadata.labels, got %s", r.body)
+	if len(body) != 1 || len(body["metadata"]) != 2 {
+		t.Fatalf("expected body with only metadata.uid and metadata.labels, got %s", r.body)
+	}
+	if body["metadata"]["uid"] != "uid-1" {
+		t.Fatalf("expected metadata.uid uid-1 so a replacement node is rejected, got %s", r.body)
 	}
 	sent, _ := body["metadata"]["labels"].(map[string]any)
 	if len(sent) != len(labels) {
@@ -121,7 +134,7 @@ func TestPatchNodeLabelsUsesMergePatch(t *testing.T) {
 func TestPatchNodeLabelsNotFound(t *testing.T) {
 	c, _ := newNodeAPIServer(t, http.StatusNotFound)
 
-	_, err := patchNodeLabels(context.Background(), c, "node1", map[string]string{"a": "b"})
+	_, err := patchNodeLabels(context.Background(), c, "node1", "uid-1", map[string]string{"a": "b"})
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("expected NotFound to propagate so the caller can skip the node, got: %v", err)
 	}

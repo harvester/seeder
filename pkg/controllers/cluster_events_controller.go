@@ -32,6 +32,7 @@ type ClusterEventReconciler struct {
 
 type nodeLabelsPatch struct {
 	Metadata struct {
+		UID    types.UID         `json:"uid,omitempty"`
 		Labels map[string]string `json:"labels,omitempty"`
 	} `json:"metadata"`
 }
@@ -117,8 +118,9 @@ func (r *ClusterEventReconciler) updateNodes(ctx context.Context, c *seederv1alp
 	return errors.Join(append(errs, ctxErr)...)
 }
 
-func patchNodeLabels(ctx context.Context, typedClient *typedCore.CoreV1Client, name string, labels map[string]string) (*corev1.Node, error) {
+func patchNodeLabels(ctx context.Context, typedClient *typedCore.CoreV1Client, name string, uid types.UID, labels map[string]string) (*corev1.Node, error) {
 	nodeLabels := nodeLabelsPatch{}
+	nodeLabels.Metadata.UID = uid
 	nodeLabels.Metadata.Labels = make(map[string]string)
 	maps.Copy(nodeLabels.Metadata.Labels, labels)
 
@@ -160,7 +162,7 @@ func (r *ClusterEventReconciler) updateNode(ctx context.Context, typedClient *ty
 		return err
 	}
 
-	updatedNode, err := patchNodeLabels(ctx, typedClient, node.Name, labels)
+	updatedNode, err := patchNodeLabels(ctx, typedClient, node.Name, node.UID, labels)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			r.Error(err, "skipping node label update: node not found", "node", node.Name)
