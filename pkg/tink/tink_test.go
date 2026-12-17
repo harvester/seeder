@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/harvester/harvester-installer/pkg/config"
+	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/rancher/wrangler/v3/pkg/yaml"
 	"github.com/stretchr/testify/require"
 	rufio "github.com/tinkerbell/rufio/api/v1alpha1"
